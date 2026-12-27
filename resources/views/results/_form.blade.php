@@ -268,8 +268,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const gradeEl = document.getElementById('preview-grade');
     const resultEl = document.getElementById('preview-result');
     const warningEl = document.getElementById('preview-warning');
-    const passThreshold = {{ json_encode((float) $passPercentage) }};
-    const gradeScale = {{ json_encode($gradeScale) }};
+    const passThreshold = @json((float) $passPercentage);
+    const gradeScale = @json($gradeScale);
 
     function determineGrade(percentage) {
         for (const tier of gradeScale) {

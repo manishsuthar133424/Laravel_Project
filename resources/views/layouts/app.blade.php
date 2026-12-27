@@ -16,7 +16,7 @@
                     <div class="brand-subtitle">
                         <span>Result Records &amp; Grading</span>
                         <span>&bull;</span>
-                        <span>JSON File Storage</span>
+                        <span>MySQL Database Storage</span>
                     </div>
                 </div>
             </a>
@@ -53,7 +53,7 @@
 
     <footer class="footer">
         <span>School Exam Result Management System &mdash; Laravel {{ app()->version() }}</span>
-        <span>Persisted safely in <code>storage/app/private/results.json</code> (No SQL Database)</span>
+        <span>Persisted safely in the <code>exam_results</code> MySQL database table</span>
     </footer>
 
     @stack('scripts')

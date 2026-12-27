@@ -2,25 +2,15 @@
 
 namespace App\Services;
 
-use Illuminate\Contracts\Filesystem\Filesystem;
-use Illuminate\Support\Facades\Storage;
+use App\Models\ExamResult;
 use Illuminate\Support\Str;
-use JsonException;
 use RuntimeException;
 
 /**
- * Handles JSON file-based persistence and grading calculations for exam results.
+ * Handles MySQL database persistence and grading calculations for exam results.
  */
 class ResultStorageService
 {
-    public function __construct(
-        private ?string $disk = null,
-        private ?string $filePath = null,
-    ) {
-        $this->disk ??= (string) config('results.disk', 'local');
-        $this->filePath ??= (string) config('results.path', 'results.json');
-    }
-
     /**
      * Retrieve all stored exam results ordered by latest exam date and update timestamp.
      *
@@ -44,19 +34,13 @@ class ResultStorageService
      */
     public function all(): array
     {
-        $records = $this->readRecords();
-
-        usort($records, static function (array $first, array $second): int {
-            $dateCompare = strcmp((string) ($second['exam_date'] ?? ''), (string) ($first['exam_date'] ?? ''));
-
-            if ($dateCompare !== 0) {
-                return $dateCompare;
-            }
-
-            return strcmp((string) ($second['updated_at'] ?? ''), (string) ($first['updated_at'] ?? ''));
-        });
-
-        return array_values($records);
+        return ExamResult::query()
+            ->orderByDesc('exam_date')
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(fn (ExamResult $model): array => $this->toRecordArray($model))
+            ->values()
+            ->all();
     }
 
     /**
@@ -79,38 +63,41 @@ class ResultStorageService
         $examFilter = trim((string) ($filters['exam_name'] ?? ''));
         $resultFilter = trim((string) ($filters['result'] ?? ''));
 
-        return array_values(array_filter($this->all(), static function (array $record) use (
-            $studentQuery,
-            $classFilter,
-            $subjectFilter,
-            $examFilter,
-            $resultFilter
-        ): bool {
-            if ($studentQuery !== '') {
-                $haystack = strtolower(trim(($record['admission_number'] ?? '').' '.($record['student_name'] ?? '')));
+        $query = ExamResult::query()
+            ->orderByDesc('exam_date')
+            ->orderByDesc('updated_at');
 
-                if (! str_contains($haystack, strtolower($studentQuery))) {
-                    return false;
-                }
-            }
+        if ($classFilter !== '') {
+            $query->whereRaw('LOWER(class_name) = ?', [strtolower($classFilter)]);
+        }
 
-            if ($classFilter !== '' && strcasecmp((string) ($record['class_name'] ?? ''), $classFilter) !== 0) {
-                return false;
-            }
+        if ($subjectFilter !== '') {
+            $query->whereRaw('LOWER(subject) = ?', [strtolower($subjectFilter)]);
+        }
 
-            if ($subjectFilter !== '' && strcasecmp((string) ($record['subject'] ?? ''), $subjectFilter) !== 0) {
-                return false;
-            }
+        if ($examFilter !== '') {
+            $query->whereRaw('LOWER(exam_name) = ?', [strtolower($examFilter)]);
+        }
 
-            if ($examFilter !== '' && strcasecmp((string) ($record['exam_name'] ?? ''), $examFilter) !== 0) {
-                return false;
-            }
+        if ($resultFilter !== '') {
+            $query->whereRaw('LOWER(result) = ?', [strtolower($resultFilter)]);
+        }
 
-            if ($resultFilter !== '' && strcasecmp((string) ($record['result'] ?? ''), $resultFilter) !== 0) {
-                return false;
-            }
+        $records = $query->get()
+            ->map(fn (ExamResult $model): array => $this->toRecordArray($model))
+            ->values()
+            ->all();
 
-            return true;
+        if ($studentQuery === '') {
+            return $records;
+        }
+
+        $needle = strtolower($studentQuery);
+
+        return array_values(array_filter($records, static function (array $record) use ($needle): bool {
+            $haystack = strtolower(trim(($record['admission_number'] ?? '').' '.($record['student_name'] ?? '')));
+
+            return str_contains($haystack, $needle);
         }));
     }
 
@@ -121,13 +108,9 @@ class ResultStorageService
      */
     public function find(string $id): ?array
     {
-        foreach ($this->readRecords() as $record) {
-            if (($record['id'] ?? '') === $id) {
-                return $record;
-            }
-        }
+        $model = ExamResult::query()->find($id);
 
-        return null;
+        return $model ? $this->toRecordArray($model) : null;
     }
 
     /**
@@ -148,14 +131,11 @@ class ResultStorageService
      */
     public function create(array $data): array
     {
-        $records = $this->readRecords();
-        $now = now()->toIso8601String();
         $marksObtained = round((float) $data['marks_obtained'], 2);
         $maximumMarks = round((float) $data['maximum_marks'], 2);
         $metrics = $this->calculateMetrics($marksObtained, $maximumMarks);
 
-        $record = [
-            'id' => (string) Str::uuid(),
+        $model = new ExamResult([
             'admission_number' => trim((string) $data['admission_number']),
             'student_name' => $this->normalizeNullableString($data['student_name'] ?? null),
             'class_name' => trim((string) $data['class_name']),
@@ -168,14 +148,11 @@ class ResultStorageService
             'result' => $metrics['result'],
             'exam_date' => trim((string) $data['exam_date']),
             'remarks' => $this->normalizeNullableString($data['remarks'] ?? null),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ];
+        ]);
+        $model->id = (string) Str::uuid();
+        $model->save();
 
-        $records[] = $record;
-        $this->writeRecords($records);
-
-        return $record;
+        return $this->toRecordArray($model->fresh());
     }
 
     /**
@@ -196,47 +173,33 @@ class ResultStorageService
      */
     public function update(string $id, array $data): ?array
     {
-        $records = $this->readRecords();
-        $updatedRecord = null;
+        $model = ExamResult::query()->find($id);
 
-        foreach ($records as $index => $existing) {
-            if (($existing['id'] ?? '') !== $id) {
-                continue;
-            }
-
-            $marksObtained = round((float) $data['marks_obtained'], 2);
-            $maximumMarks = round((float) $data['maximum_marks'], 2);
-            $metrics = $this->calculateMetrics($marksObtained, $maximumMarks);
-
-            $updatedRecord = [
-                'id' => $existing['id'],
-                'admission_number' => trim((string) $data['admission_number']),
-                'student_name' => $this->normalizeNullableString($data['student_name'] ?? null),
-                'class_name' => trim((string) $data['class_name']),
-                'subject' => trim((string) $data['subject']),
-                'exam_name' => trim((string) $data['exam_name']),
-                'marks_obtained' => $marksObtained,
-                'maximum_marks' => $maximumMarks,
-                'percentage' => $metrics['percentage'],
-                'grade' => $metrics['grade'],
-                'result' => $metrics['result'],
-                'exam_date' => trim((string) $data['exam_date']),
-                'remarks' => $this->normalizeNullableString($data['remarks'] ?? null),
-                'created_at' => $existing['created_at'] ?? now()->toIso8601String(),
-                'updated_at' => now()->toIso8601String(),
-            ];
-
-            $records[$index] = $updatedRecord;
-            break;
-        }
-
-        if ($updatedRecord === null) {
+        if ($model === null) {
             return null;
         }
 
-        $this->writeRecords($records);
+        $marksObtained = round((float) $data['marks_obtained'], 2);
+        $maximumMarks = round((float) $data['maximum_marks'], 2);
+        $metrics = $this->calculateMetrics($marksObtained, $maximumMarks);
 
-        return $updatedRecord;
+        $model->fill([
+            'admission_number' => trim((string) $data['admission_number']),
+            'student_name' => $this->normalizeNullableString($data['student_name'] ?? null),
+            'class_name' => trim((string) $data['class_name']),
+            'subject' => trim((string) $data['subject']),
+            'exam_name' => trim((string) $data['exam_name']),
+            'marks_obtained' => $marksObtained,
+            'maximum_marks' => $maximumMarks,
+            'percentage' => $metrics['percentage'],
+            'grade' => $metrics['grade'],
+            'result' => $metrics['result'],
+            'exam_date' => trim((string) $data['exam_date']),
+            'remarks' => $this->normalizeNullableString($data['remarks'] ?? null),
+        ]);
+        $model->save();
+
+        return $this->toRecordArray($model->fresh());
     }
 
     /**
@@ -244,27 +207,13 @@ class ResultStorageService
      */
     public function delete(string $id): bool
     {
-        $records = $this->readRecords();
-        $filtered = [];
-        $deleted = false;
+        $model = ExamResult::query()->find($id);
 
-        foreach ($records as $record) {
-            if (($record['id'] ?? '') === $id) {
-                $deleted = true;
-
-                continue;
-            }
-
-            $filtered[] = $record;
-        }
-
-        if (! $deleted) {
+        if ($model === null) {
             return false;
         }
 
-        $this->writeRecords($filtered);
-
-        return true;
+        return (bool) $model->delete();
     }
 
     /**
@@ -364,31 +313,32 @@ class ResultStorageService
      */
     public function filterOptions(): array
     {
-        $classes = [];
-        $subjects = [];
-        $exams = [];
+        $classList = ExamResult::query()
+            ->distinct()
+            ->pluck('class_name')
+            ->map(static fn (mixed $value): string => trim((string) $value))
+            ->filter(static fn (string $value): bool => $value !== '')
+            ->unique()
+            ->values()
+            ->all();
 
-        foreach ($this->readRecords() as $record) {
-            $className = trim((string) ($record['class_name'] ?? ''));
-            $subject = trim((string) ($record['subject'] ?? ''));
-            $examName = trim((string) ($record['exam_name'] ?? ''));
+        $subjectList = ExamResult::query()
+            ->distinct()
+            ->pluck('subject')
+            ->map(static fn (mixed $value): string => trim((string) $value))
+            ->filter(static fn (string $value): bool => $value !== '')
+            ->unique()
+            ->values()
+            ->all();
 
-            if ($className !== '') {
-                $classes[$className] = $className;
-            }
-
-            if ($subject !== '') {
-                $subjects[$subject] = $subject;
-            }
-
-            if ($examName !== '') {
-                $exams[$examName] = $examName;
-            }
-        }
-
-        $classList = array_values($classes);
-        $subjectList = array_values($subjects);
-        $examList = array_values($exams);
+        $examList = ExamResult::query()
+            ->distinct()
+            ->pluck('exam_name')
+            ->map(static fn (mixed $value): string => trim((string) $value))
+            ->filter(static fn (string $value): bool => $value !== '')
+            ->unique()
+            ->values()
+            ->all();
 
         natcasesort($classList);
         natcasesort($subjectList);
@@ -426,10 +376,14 @@ class ResultStorageService
             return null;
         }
 
-        $studentRecords = array_values(array_filter(
-            $this->all(),
-            static fn (array $record): bool => strcasecmp((string) ($record['admission_number'] ?? ''), $targetAdmission) === 0
-        ));
+        $studentRecords = ExamResult::query()
+            ->whereRaw('LOWER(admission_number) = ?', [strtolower($targetAdmission)])
+            ->orderByDesc('exam_date')
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(fn (ExamResult $model): array => $this->toRecordArray($model))
+            ->values()
+            ->all();
 
         if ($studentRecords === []) {
             return null;
@@ -504,6 +458,113 @@ class ResultStorageService
     }
 
     /**
+     * Group result records by student admission number and exam name for compact dashboard display.
+     *
+     * @param  list<array<string, mixed>>  $records
+     * @return list<array{
+     *     key: string,
+     *     admission_number: string,
+     *     student_name: ?string,
+     *     class_name: string,
+     *     exam_name: string,
+     *     latest_exam_date: string,
+     *     subject_count: int,
+     *     passed_count: int,
+     *     failed_count: int,
+     *     total_marks_obtained: float,
+     *     total_maximum_marks: float,
+     *     overall_percentage: float,
+     *     overall_grade: string,
+     *     overall_result: string,
+     *     records: list<array<string, mixed>>
+     * }>
+     */
+    public function groupByStudentExam(array $records): array
+    {
+        $grouped = [];
+
+        foreach ($records as $record) {
+            $admission = strtolower(trim((string) ($record['admission_number'] ?? '')));
+            $exam = strtolower(trim((string) ($record['exam_name'] ?? '')));
+            $groupKey = $admission.'|'.$exam;
+
+            if (! isset($grouped[$groupKey])) {
+                $grouped[$groupKey] = [
+                    'key' => 'group-'.substr(md5($groupKey), 0, 12),
+                    'admission_number' => (string) ($record['admission_number'] ?? ''),
+                    'student_name' => null,
+                    'class_name' => (string) ($record['class_name'] ?? ''),
+                    'exam_name' => (string) ($record['exam_name'] ?? ''),
+                    'latest_exam_date' => (string) ($record['exam_date'] ?? ''),
+                    'records' => [],
+                ];
+            }
+
+            if ($grouped[$groupKey]['student_name'] === null && ! empty($record['student_name'])) {
+                $grouped[$groupKey]['student_name'] = (string) $record['student_name'];
+            }
+
+            if ($grouped[$groupKey]['class_name'] === '' && ! empty($record['class_name'])) {
+                $grouped[$groupKey]['class_name'] = (string) $record['class_name'];
+            }
+
+            $examDate = (string) ($record['exam_date'] ?? '');
+            if ($examDate > $grouped[$groupKey]['latest_exam_date']) {
+                $grouped[$groupKey]['latest_exam_date'] = $examDate;
+            }
+
+            $grouped[$groupKey]['records'][] = $record;
+        }
+
+        $result = [];
+
+        foreach ($grouped as $group) {
+            $totalObtained = 0.0;
+            $totalMax = 0.0;
+            $passedCount = 0;
+            $failedCount = 0;
+
+            foreach ($group['records'] as $record) {
+                $totalObtained += (float) ($record['marks_obtained'] ?? 0);
+                $totalMax += (float) ($record['maximum_marks'] ?? 0);
+
+                if (($record['result'] ?? '') === 'Fail') {
+                    $failedCount++;
+                } else {
+                    $passedCount++;
+                }
+            }
+
+            $overallMetrics = $totalMax > 0
+                ? $this->calculateMetrics($totalObtained, $totalMax)
+                : ['percentage' => 0.0, 'grade' => 'F', 'result' => 'Fail'];
+
+            // Consistent with studentReportCard(): Fail if any subject is failed.
+            $overallResult = ($failedCount > 0 || $overallMetrics['result'] === 'Fail') ? 'Fail' : 'Pass';
+
+            $result[] = [
+                'key' => $group['key'],
+                'admission_number' => $group['admission_number'],
+                'student_name' => $group['student_name'],
+                'class_name' => $group['class_name'],
+                'exam_name' => $group['exam_name'],
+                'latest_exam_date' => $group['latest_exam_date'],
+                'subject_count' => count($group['records']),
+                'passed_count' => $passedCount,
+                'failed_count' => $failedCount,
+                'total_marks_obtained' => round($totalObtained, 2),
+                'total_maximum_marks' => round($totalMax, 2),
+                'overall_percentage' => $overallMetrics['percentage'],
+                'overall_grade' => $overallMetrics['grade'],
+                'overall_result' => $overallResult,
+                'records' => $group['records'],
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
      * Format a list of result records into CSV text.
      *
      * @param  list<array<string, mixed>>  $records
@@ -572,86 +633,45 @@ class ResultStorageService
     }
 
     /**
-     * Read and decode all records from the JSON storage file.
+     * Convert an ExamResult model into the array contract expected by controllers and views.
      *
-     * @return list<array<string, mixed>>
+     * @return array{
+     *     id: string,
+     *     admission_number: string,
+     *     student_name: ?string,
+     *     class_name: string,
+     *     subject: string,
+     *     exam_name: string,
+     *     marks_obtained: float,
+     *     maximum_marks: float,
+     *     percentage: float,
+     *     grade: string,
+     *     result: string,
+     *     exam_date: string,
+     *     remarks: ?string,
+     *     created_at: string,
+     *     updated_at: string
+     * }
      */
-    private function readRecords(): array
+    private function toRecordArray(ExamResult $model): array
     {
-        $storage = $this->storage();
-
-        if (! $storage->exists($this->filePath)) {
-            return [];
-        }
-
-        $raw = trim((string) $storage->get($this->filePath));
-
-        if ($raw === '') {
-            return [];
-        }
-
-        try {
-            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new RuntimeException(
-                sprintf('Unable to decode exam results JSON file [%s]: %s', $this->filePath, $exception->getMessage()),
-                previous: $exception
-            );
-        }
-
-        if (! is_array($decoded)) {
-            return [];
-        }
-
-        return array_values(array_filter($decoded, static fn (mixed $item): bool => is_array($item)));
-    }
-
-    /**
-     * Encode and persist all records to the JSON storage file safely.
-     *
-     * @param  list<array<string, mixed>>  $records
-     */
-    private function writeRecords(array $records): void
-    {
-        try {
-            $encoded = json_encode(array_values($records), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new RuntimeException(
-                sprintf('Unable to encode exam results JSON payload: %s', $exception->getMessage()),
-                previous: $exception
-            );
-        }
-
-        $storage = $this->storage();
-        $directory = dirname($this->filePath);
-
-        if ($directory !== '.' && $directory !== '' && ! $storage->exists($directory)) {
-            $storage->makeDirectory($directory);
-        }
-
-        // Use file locking on real local files while remaining compatible with Storage::fake().
-        $fullPath = $storage->path($this->filePath);
-        $parentDir = dirname($fullPath);
-
-        if (is_dir($parentDir) && is_writable($parentDir)) {
-            $lockHandle = fopen($fullPath.'.lock', 'c');
-
-            if ($lockHandle !== false) {
-                flock($lockHandle, LOCK_EX);
-                $storage->put($this->filePath, $encoded.PHP_EOL);
-                flock($lockHandle, LOCK_UN);
-                fclose($lockHandle);
-
-                return;
-            }
-        }
-
-        $storage->put($this->filePath, $encoded.PHP_EOL);
-    }
-
-    private function storage(): Filesystem
-    {
-        return Storage::disk($this->disk);
+        return [
+            'id' => (string) $model->id,
+            'admission_number' => (string) $model->admission_number,
+            'student_name' => $model->student_name !== null ? (string) $model->student_name : null,
+            'class_name' => (string) $model->class_name,
+            'subject' => (string) $model->subject,
+            'exam_name' => (string) $model->exam_name,
+            'marks_obtained' => (float) $model->marks_obtained,
+            'maximum_marks' => (float) $model->maximum_marks,
+            'percentage' => (float) $model->percentage,
+            'grade' => (string) $model->grade,
+            'result' => (string) $model->result,
+            'exam_date' => $model->exam_date?->format('Y-m-d') ?? '',
+            'remarks' => $model->remarks !== null ? (string) $model->remarks : null,
+            'created_at' => $model->created_at?->toIso8601String() ?? '',
+            'updated_at' => $model->updated_at?->toIso8601String() ?? '',
+        ];
     }
 
     private function normalizeNullableString(mixed $value): ?string

@@ -3,17 +3,18 @@
 namespace Tests\Feature;
 
 use App\Services\ResultStorageService;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ResultManagementTest extends TestCase
 {
+    use RefreshDatabase;
+
     private ResultStorageService $storage;
 
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('local');
         $this->storage = app(ResultStorageService::class);
     }
 
@@ -194,5 +195,127 @@ class ResultManagementTest extends TestCase
         $csvResponse->assertHeader('Content-Type', 'text/csv; charset=UTF-8');
         $this->assertStringContainsString('ADM-300', $csvResponse->getContent());
         $this->assertStringContainsString('Chemistry', $csvResponse->getContent());
+    }
+
+    public function test_dashboard_groups_multiple_subjects_under_one_student_exam_row(): void
+    {
+        $this->storage->create([
+            'admission_number' => 'ADM-400',
+            'student_name' => 'Ananya Gupta',
+            'class_name' => 'Class 10',
+            'subject' => 'Mathematics',
+            'exam_name' => 'Mid-Term Examination',
+            'marks_obtained' => 90,
+            'maximum_marks' => 100,
+            'exam_date' => '2026-10-10',
+        ]);
+
+        $this->storage->create([
+            'admission_number' => 'ADM-400',
+            'student_name' => 'Ananya Gupta',
+            'class_name' => 'Class 10',
+            'subject' => 'Science',
+            'exam_name' => 'Mid-Term Examination',
+            'marks_obtained' => 80,
+            'maximum_marks' => 100,
+            'exam_date' => '2026-10-12',
+        ]);
+
+        $this->get(route('results.index'))
+            ->assertOk()
+            ->assertSee('1 student exam')
+            ->assertSee('2 subjects')
+            ->assertSee('2 Subjects')
+            ->assertSee('170')
+            ->assertSee('200')
+            ->assertSee('85.00%')
+            ->assertSee('Show Subjects')
+            ->assertSee('Mathematics')
+            ->assertSee('Science');
+    }
+
+    public function test_user_can_store_multiple_subjects_in_a_single_submission(): void
+    {
+        $response = $this->post(route('results.store'), [
+            'admission_number' => 'ADM-2026-700',
+            'student_name' => 'Kabir Rao',
+            'class_name' => 'Class 10',
+            'exam_name' => 'Pre-Board Examination',
+            'exam_date' => '2026-12-15',
+            'subjects' => [
+                [
+                    'subject' => 'Mathematics',
+                    'marks_obtained' => '90',
+                    'maximum_marks' => '100',
+                    'remarks' => 'Excellent',
+                ],
+                [
+                    'subject' => 'Science',
+                    'marks_obtained' => '75',
+                    'maximum_marks' => '100',
+                    'remarks' => null,
+                ],
+                [
+                    'subject' => 'English',
+                    'marks_obtained' => '80',
+                    'maximum_marks' => '100',
+                    'remarks' => 'Good writing',
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect(route('results.index'));
+        $response->assertSessionHas('success');
+
+        $records = $this->storage->all();
+        $this->assertCount(3, $records);
+
+        $report = $this->storage->studentReportCard('ADM-2026-700', 'Pre-Board Examination');
+        $this->assertNotNull($report);
+        $this->assertSame(245.0, $report['total_marks_obtained']);
+        $this->assertSame(300.0, $report['total_maximum_marks']);
+        $this->assertSame(81.67, $report['overall_percentage']);
+        $this->assertSame('A', $report['overall_grade']);
+        $this->assertSame('Pass', $report['overall_result']);
+
+        $this->get(route('results.report-card', [
+            'admission_number' => 'ADM-2026-700',
+            'exam_name' => 'Pre-Board Examination',
+        ]))
+            ->assertOk()
+            ->assertSee('Official Academic Statement of Marks')
+            ->assertSee('Kabir Rao')
+            ->assertSee('245')
+            ->assertSee('81.67%')
+            ->assertSee('Class Teacher')
+            ->assertSee('Examination Controller')
+            ->assertSee('Principal / Headmaster');
+    }
+
+    public function test_multi_subject_validation_rejects_out_of_range_row_atomically(): void
+    {
+        $response = $this->from(route('results.create'))->post(route('results.store'), [
+            'admission_number' => 'ADM-2026-701',
+            'student_name' => 'Nisha Verma',
+            'class_name' => 'Class 9',
+            'exam_name' => 'Unit Test 2',
+            'exam_date' => '2026-12-16',
+            'subjects' => [
+                [
+                    'subject' => 'Mathematics',
+                    'marks_obtained' => '80',
+                    'maximum_marks' => '100',
+                ],
+                [
+                    'subject' => 'Science',
+                    'marks_obtained' => '120',
+                    'maximum_marks' => '100',
+                ],
+            ],
+        ]);
+
+        $response->assertRedirect(route('results.create'));
+        $response->assertSessionHasErrors('subjects.1.marks_obtained');
+        $this->assertCount(0, $this->storage->all());
     }
 }

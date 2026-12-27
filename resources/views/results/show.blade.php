@@ -6,7 +6,7 @@
     <div class="page-header no-print">
         <div>
             <h1 class="page-title">Examination Result Details</h1>
-            <p class="page-desc">Official subject mark record saved in JSON storage.</p>
+            <p class="page-desc">Official subject mark record saved in the MySQL database.</p>
         </div>
         <div class="header-actions">
             <a href="{{ route('results.index') }}" class="btn btn-secondary">&larr; All Results</a>

@@ -116,11 +116,20 @@
 
     <section class="card">
         <div class="card-header">
-            <h2 class="card-title">Result Records ({{ count($records) }})</h2>
-            <span class="badge badge-neutral">Sorted by latest exam date</span>
+            <h2 class="card-title">
+                Result Records ({{ count($groups) }} student exam{{ count($groups) === 1 ? '' : 's' }} &middot; {{ count($records) }} subject{{ count($records) === 1 ? '' : 's' }})
+            </h2>
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                @if ($groups !== [])
+                    <button type="button" id="toggle-all-groups" class="btn btn-sm btn-secondary no-print">
+                        Expand All
+                    </button>
+                @endif
+                <span class="badge badge-neutral">Sorted by latest exam date</span>
+            </div>
         </div>
 
-        @if ($records === [])
+        @if ($groups === [])
             <div class="empty-state">
                 <h3>No examination results found</h3>
                 <p>
@@ -144,9 +153,9 @@
                         <tr>
                             <th>Student / Admission No.</th>
                             <th>Class</th>
-                            <th>Subject</th>
+                            <th>Subjects</th>
                             <th>Exam Name &amp; Date</th>
-                            <th>Marks</th>
+                            <th>Total Marks</th>
                             <th>Percentage</th>
                             <th>Grade</th>
                             <th>Result</th>
@@ -154,62 +163,145 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach ($records as $record)
-                            <tr>
+                        @foreach ($groups as $group)
+                            <tr class="group-row" data-group-target="{{ $group['key'] }}">
                                 <td>
-                                    <a
-                                        href="{{ route('results.report-card', ['admission_number' => $record['admission_number']]) }}"
-                                        title="View student report card"
-                                        style="font-weight: 700;"
-                                    >
-                                        {{ $record['admission_number'] }}
-                                    </a>
-                                    @if (! empty($record['student_name']))
-                                        <div style="font-size: 0.84rem; color: var(--text-muted);">{{ $record['student_name'] }}</div>
+                                    <div class="group-student-cell">
+                                        <span class="toggle-chevron" aria-hidden="true">&#9656;</span>
+                                        <div>
+                                            <a
+                                                href="{{ route('results.report-card', ['admission_number' => $group['admission_number'], 'exam_name' => $group['exam_name']]) }}"
+                                                title="View student report card"
+                                                style="font-weight: 700;"
+                                            >
+                                                {{ $group['admission_number'] }}
+                                            </a>
+                                            @if (! empty($group['student_name']))
+                                                <div style="font-size: 0.84rem; color: var(--text-muted);">{{ $group['student_name'] }}</div>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>{{ $group['class_name'] }}</td>
+                                <td>
+                                    <span class="badge badge-neutral">
+                                        {{ $group['subject_count'] }} {{ $group['subject_count'] === 1 ? 'Subject' : 'Subjects' }}
+                                    </span>
+                                    @if ($group['failed_count'] > 0 && $group['subject_count'] > 1)
+                                        <div style="font-size: 0.75rem; color: var(--danger); margin-top: 0.2rem; font-weight: 600;">
+                                            {{ $group['failed_count'] }} failed
+                                        </div>
                                     @endif
                                 </td>
-                                <td>{{ $record['class_name'] }}</td>
-                                <td><strong>{{ $record['subject'] }}</strong></td>
                                 <td>
-                                    <div>{{ $record['exam_name'] }}</div>
-                                    <div style="font-size: 0.8rem; color: var(--text-subtle);">{{ $record['exam_date'] }}</div>
+                                    <div>{{ $group['exam_name'] }}</div>
+                                    <div style="font-size: 0.8rem; color: var(--text-subtle);">{{ $group['latest_exam_date'] }}</div>
                                 </td>
                                 <td>
-                                    <strong>{{ rtrim(rtrim(number_format((float) $record['marks_obtained'], 2, '.', ''), '0'), '.') }}</strong>
+                                    <strong>{{ rtrim(rtrim(number_format((float) $group['total_marks_obtained'], 2, '.', ''), '0'), '.') }}</strong>
                                     <span style="color: var(--text-subtle);">
-                                        / {{ rtrim(rtrim(number_format((float) $record['maximum_marks'], 2, '.', ''), '0'), '.') }}
+                                        / {{ rtrim(rtrim(number_format((float) $group['total_maximum_marks'], 2, '.', ''), '0'), '.') }}
                                     </span>
                                 </td>
                                 <td>
-                                    <div style="font-weight: 700;">{{ number_format((float) $record['percentage'], 2) }}%</div>
+                                    <div style="font-weight: 700;">{{ number_format((float) $group['overall_percentage'], 2) }}%</div>
                                     <div class="progress-track">
                                         <div
-                                            class="progress-fill {{ $record['result'] === 'Fail' ? 'is-fail' : '' }}"
-                                            style="width: {{ min(100, max(0, (float) $record['percentage'])) }}%;"
+                                            class="progress-fill {{ $group['overall_result'] === 'Fail' ? 'is-fail' : '' }}"
+                                            style="width: {{ min(100, max(0, (float) $group['overall_percentage'])) }}%;"
                                         ></div>
                                     </div>
                                 </td>
                                 <td>
-                                    <span class="badge badge-grade">{{ $record['grade'] }}</span>
+                                    <span class="badge badge-grade">{{ $group['overall_grade'] }}</span>
                                 </td>
                                 <td>
-                                    <span class="badge {{ $record['result'] === 'Pass' ? 'badge-pass' : 'badge-fail' }}">
-                                        {{ $record['result'] }}
+                                    <span class="badge {{ $group['overall_result'] === 'Pass' ? 'badge-pass' : 'badge-fail' }}">
+                                        {{ $group['overall_result'] }}
                                     </span>
                                 </td>
                                 <td class="no-print">
                                     <div class="actions-cell">
-                                        <a href="{{ route('results.show', $record['id']) }}" class="btn btn-sm btn-secondary">View</a>
-                                        <a href="{{ route('results.edit', $record['id']) }}" class="btn btn-sm btn-secondary">Edit</a>
-                                        <form
-                                            method="POST"
-                                            action="{{ route('results.destroy', $record['id']) }}"
-                                            onsubmit="return confirm('Delete result for {{ addslashes($record['admission_number']) }} ({{ addslashes($record['subject']) }})?');"
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-secondary group-toggle-btn"
+                                            data-group-target="{{ $group['key'] }}"
+                                            aria-expanded="false"
+                                            aria-controls="{{ $group['key'] }}"
                                         >
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-sm btn-danger">Delete</button>
-                                        </form>
+                                            Show Subjects
+                                        </button>
+                                        <a
+                                            href="{{ route('results.report-card', ['admission_number' => $group['admission_number'], 'exam_name' => $group['exam_name']]) }}"
+                                            class="btn btn-sm btn-primary"
+                                        >
+                                            Report Card
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr id="{{ $group['key'] }}" class="group-detail-row" hidden>
+                                <td colspan="9" class="group-detail-cell">
+                                    <div class="nested-table-wrap">
+                                        <table class="nested-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Subject</th>
+                                                    <th>Exam Date</th>
+                                                    <th>Marks</th>
+                                                    <th>Percentage</th>
+                                                    <th>Grade</th>
+                                                    <th>Result</th>
+                                                    <th class="no-print">Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach ($group['records'] as $record)
+                                                    <tr>
+                                                        <td><strong>{{ $record['subject'] }}</strong></td>
+                                                        <td style="color: var(--text-subtle);">{{ $record['exam_date'] }}</td>
+                                                        <td>
+                                                            <strong>{{ rtrim(rtrim(number_format((float) $record['marks_obtained'], 2, '.', ''), '0'), '.') }}</strong>
+                                                            <span style="color: var(--text-subtle);">
+                                                                / {{ rtrim(rtrim(number_format((float) $record['maximum_marks'], 2, '.', ''), '0'), '.') }}
+                                                            </span>
+                                                        </td>
+                                                        <td>
+                                                            <div style="font-weight: 700;">{{ number_format((float) $record['percentage'], 2) }}%</div>
+                                                            <div class="progress-track">
+                                                                <div
+                                                                    class="progress-fill {{ $record['result'] === 'Fail' ? 'is-fail' : '' }}"
+                                                                    style="width: {{ min(100, max(0, (float) $record['percentage'])) }}%;"
+                                                                ></div>
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            <span class="badge badge-grade">{{ $record['grade'] }}</span>
+                                                        </td>
+                                                        <td>
+                                                            <span class="badge {{ $record['result'] === 'Pass' ? 'badge-pass' : 'badge-fail' }}">
+                                                                {{ $record['result'] }}
+                                                            </span>
+                                                        </td>
+                                                        <td class="no-print">
+                                                            <div class="actions-cell">
+                                                                <a href="{{ route('results.show', $record['id']) }}" class="btn btn-sm btn-secondary">View</a>
+                                                                <a href="{{ route('results.edit', $record['id']) }}" class="btn btn-sm btn-secondary">Edit</a>
+                                                                <form
+                                                                    method="POST"
+                                                                    action="{{ route('results.destroy', $record['id']) }}"
+                                                                    onsubmit="return confirm('Delete result for {{ addslashes($record['admission_number']) }} ({{ addslashes($record['subject']) }})?');"
+                                                                >
+                                                                    @csrf
+                                                                    @method('DELETE')
+                                                                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                                                                </form>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                @endforeach
+                                            </tbody>
+                                        </table>
                                     </div>
                                 </td>
                             </tr>
@@ -220,3 +312,71 @@
         @endif
     </section>
 @endsection
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const groupRows = Array.from(document.querySelectorAll('.group-row'));
+    const toggleAllBtn = document.getElementById('toggle-all-groups');
+
+    function setGroupOpen(targetId, isOpen) {
+        const detailRow = document.getElementById(targetId);
+        const summaryRow = document.querySelector('.group-row[data-group-target="' + targetId + '"]');
+        const toggleBtn = document.querySelector('.group-toggle-btn[data-group-target="' + targetId + '"]');
+
+        if (!detailRow || !summaryRow) {
+            return;
+        }
+
+        detailRow.hidden = !isOpen;
+        summaryRow.classList.toggle('is-open', isOpen);
+
+        if (toggleBtn) {
+            toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            toggleBtn.textContent = isOpen ? 'Hide Subjects' : 'Show Subjects';
+        }
+
+        updateToggleAllLabel();
+    }
+
+    function updateToggleAllLabel() {
+        if (!toggleAllBtn || groupRows.length === 0) {
+            return;
+        }
+
+        const allOpen = groupRows.every(function (row) {
+            return row.classList.contains('is-open');
+        });
+        toggleAllBtn.textContent = allOpen ? 'Collapse All' : 'Expand All';
+    }
+
+    groupRows.forEach(function (row) {
+        row.addEventListener('click', function (event) {
+            if (event.target.closest('a, button, form')) {
+                return;
+            }
+            const targetId = row.getAttribute('data-group-target');
+            const isOpen = row.classList.contains('is-open');
+            setGroupOpen(targetId, !isOpen);
+        });
+    });
+
+    document.querySelectorAll('.group-toggle-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const targetId = btn.getAttribute('data-group-target');
+            const isOpen = btn.getAttribute('aria-expanded') === 'true';
+            setGroupOpen(targetId, !isOpen);
+        });
+    });
+
+    if (toggleAllBtn) {
+        toggleAllBtn.addEventListener('click', function () {
+            const shouldOpen = toggleAllBtn.textContent.trim() === 'Expand All';
+            groupRows.forEach(function (row) {
+                setGroupOpen(row.getAttribute('data-group-target'), shouldOpen);
+            });
+        });
+    }
+});
+</script>
+@endpush

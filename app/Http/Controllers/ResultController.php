@@ -7,6 +7,7 @@ use App\Services\ResultStorageService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 /**
@@ -25,11 +26,13 @@ class ResultController extends Controller
     {
         $filters = $this->extractFilters($request);
         $records = $this->storage->filter($filters);
+        $groups = $this->storage->groupByStudentExam($records);
         $summary = $this->storage->summarize($records);
         $options = $this->storage->filterOptions();
 
         return view('results.index', [
             'records' => $records,
+            'groups' => $groups,
             'summary' => $summary,
             'filters' => $filters,
             'options' => $options,
@@ -46,11 +49,68 @@ class ResultController extends Controller
     }
 
     /**
-     * Validate and store a newly created exam result record in JSON storage.
+     * Validate and store one or more exam result records in the MySQL database.
      */
     public function store(SaveResultRequest $request): RedirectResponse
     {
-        $record = $this->storage->create($request->validated());
+        $validated = $request->validated();
+
+        if (isset($validated['subjects']) && is_array($validated['subjects'])) {
+            $createdRecords = DB::transaction(function () use ($validated): array {
+                $created = [];
+
+                foreach ($validated['subjects'] as $subjectRow) {
+                    $created[] = $this->storage->create([
+                        'admission_number' => $validated['admission_number'],
+                        'student_name' => $validated['student_name'] ?? null,
+                        'class_name' => $validated['class_name'],
+                        'exam_name' => $validated['exam_name'],
+                        'exam_date' => $validated['exam_date'],
+                        'subject' => $subjectRow['subject'],
+                        'marks_obtained' => $subjectRow['marks_obtained'],
+                        'maximum_marks' => $subjectRow['maximum_marks'],
+                        'remarks' => $subjectRow['remarks'] ?? null,
+                    ]);
+                }
+
+                return $created;
+            });
+
+            if (count($createdRecords) === 1) {
+                $record = $createdRecords[0];
+
+                return redirect()
+                    ->route('results.index')
+                    ->with('success', sprintf(
+                        'Result recorded for %s (%s — %s): %s%% (%s, %s).',
+                        $record['admission_number'],
+                        $record['subject'],
+                        $record['exam_name'],
+                        $record['percentage'],
+                        $record['grade'],
+                        $record['result']
+                    ));
+            }
+
+            $groups = $this->storage->groupByStudentExam($createdRecords);
+            $group = $groups[0];
+
+            return redirect()
+                ->route('results.index')
+                ->with('success', sprintf(
+                    'Recorded %d subject results for %s (%s): %s/%s (%s%%, %s, %s).',
+                    count($createdRecords),
+                    $group['admission_number'],
+                    $group['exam_name'],
+                    rtrim(rtrim(number_format((float) $group['total_marks_obtained'], 2, '.', ''), '0'), '.'),
+                    rtrim(rtrim(number_format((float) $group['total_maximum_marks'], 2, '.', ''), '0'), '.'),
+                    number_format((float) $group['overall_percentage'], 2),
+                    $group['overall_grade'],
+                    $group['overall_result']
+                ));
+        }
+
+        $record = $this->storage->create($validated);
 
         return redirect()
             ->route('results.index')
@@ -92,7 +152,7 @@ class ResultController extends Controller
     }
 
     /**
-     * Validate and update an existing exam result record in JSON storage.
+     * Validate and update an existing exam result record in the MySQL database.
      */
     public function update(SaveResultRequest $request, string $id): RedirectResponse
     {
@@ -115,7 +175,7 @@ class ResultController extends Controller
     }
 
     /**
-     * Remove an exam result record from JSON storage.
+     * Remove an exam result record from the MySQL database.
      */
     public function destroy(string $id): RedirectResponse
     {

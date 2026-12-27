@@ -3,11 +3,11 @@
 return [
     /*
     |--------------------------------------------------------------------------
-    | JSON File Persistence Settings
+    | Legacy Backup File Settings
     |--------------------------------------------------------------------------
     |
-    | All school exam results are stored in a JSON file on the configured
-    | filesystem disk instead of a relational database.
+    | Exam results are persisted in the MySQL database (exam_results table).
+    | These settings are kept only for reference to the legacy backup file.
     |
     */
     'disk' => env('RESULTS_STORAGE_DISK', 'local'),

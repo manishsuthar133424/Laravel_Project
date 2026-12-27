@@ -3,20 +3,16 @@
 namespace Tests\Unit;
 
 use App\Services\ResultStorageService;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ResultStorageServiceTest extends TestCase
 {
-    protected function setUp(): void
-    {
-        parent::setUp();
-        Storage::fake('local');
-    }
+    use RefreshDatabase;
 
     public function test_it_calculates_percentage_grade_and_pass_fail_accurately(): void
     {
-        $service = new ResultStorageService('local', 'results.json');
+        $service = new ResultStorageService;
 
         $this->assertSame(['percentage' => 95.0, 'grade' => 'A+', 'result' => 'Pass'], $service->calculateMetrics(95, 100));
         $this->assertSame(['percentage' => 82.5, 'grade' => 'A', 'result' => 'Pass'], $service->calculateMetrics(82.5, 100));
@@ -27,9 +23,9 @@ class ResultStorageServiceTest extends TestCase
         $this->assertSame(['percentage' => 32.5, 'grade' => 'F', 'result' => 'Fail'], $service->calculateMetrics(32.5, 100));
     }
 
-    public function test_it_persists_creates_updates_and_deletes_in_json_file(): void
+    public function test_it_persists_creates_updates_and_deletes_in_database(): void
     {
-        $service = new ResultStorageService('local', 'results.json');
+        $service = new ResultStorageService;
 
         $created = $service->create([
             'admission_number' => 'ADM-1001',
@@ -43,9 +39,12 @@ class ResultStorageServiceTest extends TestCase
             'remarks' => 'Great work',
         ]);
 
-        Storage::disk('local')->assertExists('results.json');
+        $this->assertDatabaseHas('exam_results', [
+            'id' => $created['id'],
+            'admission_number' => 'ADM-1001',
+        ]);
 
-        $freshService = new ResultStorageService('local', 'results.json');
+        $freshService = new ResultStorageService;
         $fetched = $freshService->find($created['id']);
 
         $this->assertNotNull($fetched);
@@ -53,6 +52,7 @@ class ResultStorageServiceTest extends TestCase
         $this->assertSame(88.0, (float) $fetched['percentage']);
         $this->assertSame('A', $fetched['grade']);
         $this->assertSame('Pass', $fetched['result']);
+        $this->assertSame('2026-11-15', $fetched['exam_date']);
 
         $updated = $freshService->update($created['id'], [
             'admission_number' => 'ADM-1001',
@@ -78,7 +78,7 @@ class ResultStorageServiceTest extends TestCase
 
     public function test_it_builds_consolidated_report_card_and_fails_when_any_subject_fails(): void
     {
-        $service = new ResultStorageService('local', 'results.json');
+        $service = new ResultStorageService;
 
         $service->create([
             'admission_number' => 'ADM-2001',
@@ -109,5 +109,63 @@ class ResultStorageServiceTest extends TestCase
         $this->assertSame(200.0, $report['total_maximum_marks']);
         $this->assertSame(55.0, $report['overall_percentage']);
         $this->assertSame('Fail', $report['overall_result']);
+    }
+
+    public function test_it_groups_records_by_student_and_exam_with_aggregate_metrics(): void
+    {
+        $service = new ResultStorageService;
+
+        $service->create([
+            'admission_number' => 'ADM-3001',
+            'student_name' => 'Riya Sen',
+            'class_name' => 'Class 10',
+            'subject' => 'Mathematics',
+            'exam_name' => 'Mid-Term',
+            'marks_obtained' => 90,
+            'maximum_marks' => 100,
+            'exam_date' => '2026-10-10',
+        ]);
+
+        $service->create([
+            'admission_number' => 'ADM-3001',
+            'student_name' => 'Riya Sen',
+            'class_name' => 'Class 10',
+            'subject' => 'Science',
+            'exam_name' => 'Mid-Term',
+            'marks_obtained' => 20,
+            'maximum_marks' => 100,
+            'exam_date' => '2026-10-12',
+        ]);
+
+        $service->create([
+            'admission_number' => 'ADM-3001',
+            'student_name' => 'Riya Sen',
+            'class_name' => 'Class 10',
+            'subject' => 'English',
+            'exam_name' => 'Final Exam',
+            'marks_obtained' => 80,
+            'maximum_marks' => 100,
+            'exam_date' => '2026-12-01',
+        ]);
+
+        $groups = $service->groupByStudentExam($service->all());
+
+        $this->assertCount(2, $groups);
+        // Latest exam first (Final Exam on 2026-12-01)
+        $this->assertSame('Final Exam', $groups[0]['exam_name']);
+        $this->assertSame(1, $groups[0]['subject_count']);
+        $this->assertSame('Pass', $groups[0]['overall_result']);
+
+        // Mid-Term grouped with 2 subjects; Fail because Science failed
+        $this->assertSame('Mid-Term', $groups[1]['exam_name']);
+        $this->assertSame(2, $groups[1]['subject_count']);
+        $this->assertSame(1, $groups[1]['passed_count']);
+        $this->assertSame(1, $groups[1]['failed_count']);
+        $this->assertSame(110.0, $groups[1]['total_marks_obtained']);
+        $this->assertSame(200.0, $groups[1]['total_maximum_marks']);
+        $this->assertSame(55.0, $groups[1]['overall_percentage']);
+        $this->assertSame('C', $groups[1]['overall_grade']);
+        $this->assertSame('Fail', $groups[1]['overall_result']);
+        $this->assertSame('2026-10-12', $groups[1]['latest_exam_date']);
     }
 }
