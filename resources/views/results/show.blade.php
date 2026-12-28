@@ -97,16 +97,18 @@
                     Record ID: <code>{{ $record['id'] }}</code> &middot; Last updated: {{ $record['updated_at'] }}
                 </span>
 
-                <form
-                    method="POST"
-                    action="{{ route('results.destroy', $record['id']) }}"
-                    class="no-print"
-                    onsubmit="return confirm('Are you sure you want to delete this result record?');"
-                >
-                    @csrf
-                    @method('DELETE')
-                    <button type="submit" class="btn btn-danger">Delete Result Record</button>
-                </form>
+                @if (auth()->user()?->isAdmin())
+                    <form
+                        method="POST"
+                        action="{{ route('results.destroy', $record['id']) }}"
+                        class="no-print"
+                        onsubmit="return confirm('Are you sure you want to delete this result record?');"
+                    >
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="btn btn-danger">Delete Result Record</button>
+                    </form>
+                @endif
             </div>
         </div>
     </div>

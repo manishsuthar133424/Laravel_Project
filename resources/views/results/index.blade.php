@@ -287,15 +287,17 @@
                                                             <div class="actions-cell">
                                                                 <a href="{{ route('results.show', $record['id']) }}" class="btn btn-sm btn-secondary">View</a>
                                                                 <a href="{{ route('results.edit', $record['id']) }}" class="btn btn-sm btn-secondary">Edit</a>
-                                                                <form
-                                                                    method="POST"
-                                                                    action="{{ route('results.destroy', $record['id']) }}"
-                                                                    onsubmit="return confirm('Delete result for {{ addslashes($record['admission_number']) }} ({{ addslashes($record['subject']) }})?');"
-                                                                >
-                                                                    @csrf
-                                                                    @method('DELETE')
-                                                                    <button type="submit" class="btn btn-sm btn-danger">Delete</button>
-                                                                </form>
+                                                                @if (auth()->user()?->isAdmin())
+                                                                    <form
+                                                                        method="POST"
+                                                                        action="{{ route('results.destroy', $record['id']) }}"
+                                                                        onsubmit="return confirm('Delete result for {{ addslashes($record['admission_number']) }} ({{ addslashes($record['subject']) }})?');"
+                                                                    >
+                                                                        @csrf
+                                                                        @method('DELETE')
+                                                                        <button type="submit" class="btn btn-sm btn-danger">Delete</button>
+                                                                    </form>
+                                                                @endif
                                                             </div>
                                                         </td>
                                                     </tr>

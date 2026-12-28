@@ -70,6 +70,8 @@ class ResultController extends Controller
                         'marks_obtained' => $subjectRow['marks_obtained'],
                         'maximum_marks' => $subjectRow['maximum_marks'],
                         'remarks' => $subjectRow['remarks'] ?? null,
+                        'created_by' => $request->user()?->id,
+                        'updated_by' => $request->user()?->id,
                     ]);
                 }
 
@@ -110,7 +112,10 @@ class ResultController extends Controller
                 ));
         }
 
-        $record = $this->storage->create($validated);
+        $record = $this->storage->create(array_merge($validated, [
+            'created_by' => $request->user()?->id,
+            'updated_by' => $request->user()?->id,
+        ]));
 
         return redirect()
             ->route('results.index')
@@ -156,7 +161,9 @@ class ResultController extends Controller
      */
     public function update(SaveResultRequest $request, string $id): RedirectResponse
     {
-        $updated = $this->storage->update($id, $request->validated());
+        $updated = $this->storage->update($id, array_merge($request->validated(), [
+            'updated_by' => $request->user()?->id,
+        ]));
 
         if ($updated === null) {
             abort(404);

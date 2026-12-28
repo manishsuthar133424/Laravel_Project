@@ -148,6 +148,8 @@ class ResultStorageService
             'result' => $metrics['result'],
             'exam_date' => trim((string) $data['exam_date']),
             'remarks' => $this->normalizeNullableString($data['remarks'] ?? null),
+            'created_by' => isset($data['created_by']) ? (int) $data['created_by'] : null,
+            'updated_by' => isset($data['updated_by']) ? (int) $data['updated_by'] : null,
         ]);
         $model->id = (string) Str::uuid();
         $model->save();
@@ -196,6 +198,7 @@ class ResultStorageService
             'result' => $metrics['result'],
             'exam_date' => trim((string) $data['exam_date']),
             'remarks' => $this->normalizeNullableString($data['remarks'] ?? null),
+            'updated_by' => isset($data['updated_by']) ? (int) $data['updated_by'] : $model->updated_by,
         ]);
         $model->save();
 
@@ -669,6 +672,8 @@ class ResultStorageService
             'result' => (string) $model->result,
             'exam_date' => $model->exam_date?->format('Y-m-d') ?? '',
             'remarks' => $model->remarks !== null ? (string) $model->remarks : null,
+            'created_by' => $model->created_by !== null ? (int) $model->created_by : null,
+            'updated_by' => $model->updated_by !== null ? (int) $model->updated_by : null,
             'created_at' => $model->created_at?->toIso8601String() ?? '',
             'updated_at' => $model->updated_at?->toIso8601String() ?? '',
         ];

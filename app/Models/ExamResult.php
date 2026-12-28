@@ -37,6 +37,8 @@ class ExamResult extends Model
         'result',
         'exam_date',
         'remarks',
+        'created_by',
+        'updated_by',
     ];
 
     /**

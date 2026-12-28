@@ -22,15 +22,37 @@
             </a>
 
             <nav class="nav-links" aria-label="Main navigation">
-                <a href="{{ route('results.index') }}" class="nav-link {{ request()->routeIs('results.index') ? 'active' : '' }}">
-                    All Results
-                </a>
-                <a href="{{ route('results.report-card') }}" class="nav-link {{ request()->routeIs('results.report-card') ? 'active' : '' }}">
-                    Student Report Card
-                </a>
-                <a href="{{ route('results.create') }}" class="nav-cta">
-                    + Record Result
-                </a>
+                @auth
+                    <a href="{{ route('results.index') }}" class="nav-link {{ request()->routeIs('results.index') ? 'active' : '' }}">
+                        All Results
+                    </a>
+                    <a href="{{ route('results.report-card') }}" class="nav-link {{ request()->routeIs('results.report-card') ? 'active' : '' }}">
+                        Report Card
+                    </a>
+                    @if (auth()->user()->isAdmin())
+                        <a href="{{ route('teachers.index') }}" class="nav-link {{ request()->routeIs('teachers.*') ? 'active' : '' }}">
+                            Manage Staff
+                        </a>
+                    @endif
+                    <a href="{{ route('results.create') }}" class="nav-cta">
+                        + Record Result
+                    </a>
+                    <a href="{{ route('password.edit') }}" class="nav-link {{ request()->routeIs('password.*') ? 'active' : '' }}">
+                        Password
+                    </a>
+                    <span class="nav-user">
+                        {{ auth()->user()->name }}
+                        <span class="nav-role">{{ auth()->user()->isAdmin() ? 'Admin' : 'Teacher' }}</span>
+                    </span>
+                    <form method="POST" action="{{ route('logout') }}" class="nav-logout-form">
+                        @csrf
+                        <button type="submit" class="nav-logout">Logout</button>
+                    </form>
+                @else
+                    <a href="{{ route('login') }}" class="nav-link {{ request()->routeIs('login') ? 'active' : '' }}">
+                        Staff Sign In
+                    </a>
+                @endauth
             </nav>
         </div>
     </header>

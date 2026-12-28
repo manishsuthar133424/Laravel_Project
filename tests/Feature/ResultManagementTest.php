@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use App\Services\ResultStorageService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -16,6 +17,7 @@ class ResultManagementTest extends TestCase
     {
         parent::setUp();
         $this->storage = app(ResultStorageService::class);
+        $this->actingAs(User::factory()->admin()->create());
     }
 
     public function test_dashboard_and_create_form_render_successfully(): void
